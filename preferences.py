@@ -31,7 +31,7 @@ from bpy.types import AddonPreferences
 
 # ---------------- GLOBAL ADDON LOGGER -------------------
 import logging
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 
 # ------------- DEFINE ADDON PREFERENCES ----------------
 # an operator that installs the python dependencies
@@ -53,8 +53,10 @@ class LOOKINGGLASS_OT_install_dependencies(bpy.types.Operator):
 			python_path = bpy.path.abspath(sys.executable)
 
 			# generate logfile
-			logfile = open(bpy.path.abspath(LookingGlassAddon.logpath + 'side-packages-install.log'), 'a')
-			LookingGlassAddonLogger.info("Installing missing side-packages. See '%s' for details." % (LookingGlassAddon.logpath + 'side-packages-install.log',))
+			install_log_path = os.path.join(LookingGlassAddon.logpath, 'side-packages-install.log')
+			os.makedirs(LookingGlassAddon.logpath, exist_ok=True)
+			logfile = open(install_log_path, 'a')
+			LookingGlassAddonLogger.info("Installing missing side-packages. See '%s' for details." % (install_log_path,))
 
 			# ensure that pip is installed
 			# NOTE: This should not be required, but a Linux user reported that
@@ -115,11 +117,6 @@ class LOOKINGGLASS_PT_install_dependencies(AddonPreferences):
 									update=LookingGlassAddon.update_logger_levels,
 									)
 
-	# need this here, since the actual logger level property is not initialized
-	# before the dependencies are installed. but we want to log all details
-	logger_level = 0
-	console_output = False
-
 	# draw function
 	def draw(self, context):
 
@@ -133,7 +130,7 @@ class LOOKINGGLASS_PT_install_dependencies(AddonPreferences):
 			row = layout.row()
 			row.alignment = 'EXPAND'
 			row.scale_y = 0.5
-			row.label(text="Some Python dependencies are missing for Alice/LG to work. These modules are")
+			row.label(text="Some Python dependencies are missing for chessboardLG to work. These modules are")
 			row = layout.row(align=True)
 			row.alignment = 'EXPAND'
 			row.scale_y = 0.5
@@ -161,7 +158,7 @@ class LOOKINGGLASS_PT_install_dependencies(AddonPreferences):
 # Preferences pane for this Addon in the Blender preferences
 class LOOKINGGLASS_PT_preferences(AddonPreferences):
 	bl_idname = __package__
-	bl_label = "Alice/LG Preferences"
+	bl_label = "chessboardLG Preferences"
 
 	# render mode
 	render_mode: bpy.props.EnumProperty(
@@ -194,10 +191,6 @@ class LOOKINGGLASS_PT_preferences(AddonPreferences):
 									description="Additionally log outputs to std out for debugging",
 									update=LookingGlassAddon.update_logger_levels,
 									)
-	# need this here, since the actual logger level property is not initialized
-	# before the dependencies are installed. but we want to log all details
-	logger_level = 0
-	console_output = False
 
 	# draw function
 	def draw(self, context):

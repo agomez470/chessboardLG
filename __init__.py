@@ -19,16 +19,16 @@
 
 # -------------------- DEFINE ADDON ----------------------
 bl_info = {
-	"name": "Alice/LG",
-	"author": "Christian Stolze",
-	"version": (2, 3, 1),
-	"blender": (2, 93, 6),
+	"name": "chessboardLG",
+	"author": "agomez470 (fork of Alice/LG by Christian Stolze)",
+	"version": (2, 4, 0),
+	"blender": (5, 3, 1),
 	"location": "View3D > Looking Glass Tab",
-	"description": "Alice/LG takes your artworks through the Looking Glass (light field displays)",
+	"description": "chessboardLG (fork of Alice/LG) takes your artworks through the Looking Glass (light field displays)",
 	"category": "View",
 	"warning": "",
-	"doc_url": "https://github.com/regcs/AliceLG/blob/master/README.md",
-	"tracker_url": "https://github.com/regcs/AliceLG/issues"
+	"doc_url": "https://github.com/agomez470/chessboardLG/blob/master/README.md",
+	"tracker_url": "https://github.com/agomez470/chessboardLG/issues"
 }
 
 
@@ -110,8 +110,11 @@ console_handler = logging.StreamHandler()
 if LookingGlassAddon.debugging_print_pylio_logger_all == True: console_handler.setLevel(logging.DEBUG)
 elif LookingGlassAddon.debugging_print_pylio_logger_all == False: console_handler.setLevel(logging.WARNING)
 
+# ensure log directory exists
+os.makedirs(LookingGlassAddon.logpath, exist_ok=True)
+
 # create timed rotating file handler and set level to debug: Create a new logfile every day and keep the last seven days
-logfile_handler = logging.handlers.TimedRotatingFileHandler(LookingGlassAddon.logpath + 'pylightio.log', when="D", interval=1, backupCount=7, encoding='utf-8')
+logfile_handler = logging.handlers.TimedRotatingFileHandler(os.path.join(LookingGlassAddon.logpath, 'pylightio.log'), when="D", interval=1, backupCount=7, encoding='utf-8')
 logfile_handler.setLevel(logging.INFO)
 logfile_handler.namer = logfile_namer
 
@@ -127,11 +130,11 @@ logfile_handler.setFormatter(logfile_formatter)
 logger.addHandler(console_handler)
 logger.addHandler(logfile_handler)
 
-# logger for Alice/LG
+# logger for chessboardLG
 # +++++++++++++++++++++++++++++++++++++++++++++
 # NOTE: This is the addon's own logger. Use it to log messages on different levels.
 # create logger
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 LookingGlassAddonLogger.setLevel(logging.DEBUG)
 
 # create console handler and set level to WARNING
@@ -141,7 +144,7 @@ if LookingGlassAddon.debugging_print_internal_logger_all == True: console_handle
 if LookingGlassAddon.debugging_print_internal_logger_all == False: console_handler.setLevel(logging.INFO)
 
 # create timed rotating file handler and set level to debug: Create a new logfile every day and keep the last seven days
-logfile_handler = logging.handlers.TimedRotatingFileHandler(LookingGlassAddon.logpath + 'alice-lg.log', when="D", interval=1, backupCount=7, encoding='utf-8')
+logfile_handler = logging.handlers.TimedRotatingFileHandler(os.path.join(LookingGlassAddon.logpath, 'chessboard-lg.log'), when="D", interval=1, backupCount=7, encoding='utf-8')
 logfile_handler.setLevel(logging.INFO)
 logfile_handler.namer = logfile_namer
 
@@ -211,6 +214,9 @@ else:
 		# reload all preferences' related code
 		importlib.reload(preferences)
 
+		# reload shared camera math
+		importlib.reload(camera_math)
+
 		# reload the modal operators for the viewport & quilt rendering
 		importlib.reload(lightfield_viewport)
 		importlib.reload(lightfield_render)
@@ -222,6 +228,9 @@ else:
 
 		# import all preferences' related code
 		from .preferences import *
+
+		# import shared camera math
+		from . import camera_math
 
 		# import the modal operators for the viewport & quilt rendering
 		from .lightfield_viewport import *
@@ -248,7 +257,7 @@ def LookingGlassAddonInitHandler(dummy1, dummy2):
 		if LookingGlassAddon.background:
 
 			# if the dependencies shall be installed
-			if '--alicelg-install' in LookingGlassAddon.addon_arguments:
+			if '--chessboardlg-install' in LookingGlassAddon.addon_arguments or '--alicelg-install' in LookingGlassAddon.addon_arguments:
 				bpy.ops.lookingglass.install_dependencies('EXEC_DEFAULT') 
 		
 		else:
@@ -259,24 +268,26 @@ def LookingGlassAddonInitHandler(dummy1, dummy2):
 	else:
 
 		# ------------ BPY EXTENSIONS ---------------
-		# EXTENSION OF BPY TYPES BY USEFULL PROPERTIES
-		# Addon settings
-		bpy.types.WindowManager.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsWM)
-		bpy.types.Scene.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsScene)
-
-		# Camera settings
-		bpy.types.Camera.is_lightfield = bpy.props.BoolProperty(default=False, options=set(['HIDDEN']))
+		# Ensure properties exist if load_post runs after a reload
+		if not hasattr(bpy.types.WindowManager, "addon_settings"):
+			bpy.types.WindowManager.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsWM)
+		if not hasattr(bpy.types.Scene, "addon_settings"):
+			bpy.types.Scene.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsScene)
+		if not hasattr(bpy.types.Camera, "is_lightfield"):
+			bpy.types.Camera.is_lightfield = bpy.props.BoolProperty(default=False, options=set(['HIDDEN']))
 
 		# ------------ INITIALIZATION ---------------
 		# check if lockfile exists and set status variable
-		LookingGlassAddon.has_lockfile = os.path.exists(bpy.path.abspath(LookingGlassAddon.tmp_path + os.path.basename(bpy.data.filepath) + ".lock"))
+		LookingGlassAddon.has_lockfile = os.path.exists(os.path.join(LookingGlassAddon.tmp_path, os.path.basename(bpy.data.filepath) + ".lock"))
 
 		# if the loaded file has a lockfile
 		if LookingGlassAddon.has_lockfile:
 
 			# initialize the RenderSettings
 			# NOTE: This  loads the last render settings from the lockfile
-			RenderSettings(bpy.context.scene, False, LookingGlassAddon.has_lockfile, (bpy.context.preferences.addons[__package__].preferences.camera_mode == '1'), blocking=LookingGlassAddon.background)
+			addon_entry = bpy.context.preferences.addons.get(__package__)
+			use_multiview = (addon_entry.preferences.camera_mode == '1') if addon_entry else False
+			RenderSettings(bpy.context.scene, False, LookingGlassAddon.has_lockfile, use_multiview, blocking=LookingGlassAddon.background)
 
 		else:
 
@@ -304,12 +315,12 @@ def LookingGlassAddonInitHandler(dummy1, dummy2):
 			# if the current blender session has a file
 			if bpy.data.filepath != "":
 
-				# if the a quilt shall be rendered
-				if '--alicelg-render' in LookingGlassAddon.addon_arguments:
+				# if a quilt shall be rendered
+				if '--chessboardlg-render' in LookingGlassAddon.addon_arguments or '--alicelg-render' in LookingGlassAddon.addon_arguments:
 					bpy.ops.render.quilt('EXEC_DEFAULT', use_multiview=True, blocking=True)
 
-				# if the a quilt shall be rendered
-				elif '--alicelg-render-anim' in LookingGlassAddon.addon_arguments:
+				# if a quilt animation shall be rendered
+				elif '--chessboardlg-render-anim' in LookingGlassAddon.addon_arguments or '--alicelg-render-anim' in LookingGlassAddon.addon_arguments:
 					bpy.ops.render.quilt('EXEC_DEFAULT', animation=True, use_multiview=True, blocking=True)
 
 		else:
@@ -340,11 +351,8 @@ def LookingGlassAddonInitHandler(dummy1, dummy2):
 			# if the lightfield window was active
 			if bpy.context.window_manager.addon_settings.ShowLightfieldWindow == True:
 
-				# for each scene in the file
-				for scene in bpy.context.blend_data.scenes:
-
-					# set the lightfield window button state to 'deactivated'
-				    window_manager.addon_settings.ShowLightfieldWindow = False
+				# set the lightfield window button state to 'deactivated'
+				bpy.context.window_manager.addon_settings.ShowLightfieldWindow = False
 
 			# if no Looking Glass was detected AND debug mode is not activated
 			if not pylio.DeviceManager.count() and not LookingGlassAddon.debugging_use_dummy_device:
@@ -392,7 +400,7 @@ def register():
 		bpy.utils.register_class(LOOKINGGLASS_PT_install_dependencies)
 
 		# log info
-		LookingGlassAddonLogger.info(" [#] Missing dependencies. Please install them in the preference pane or using the 'blender -- --alicelg-install' command line call.")
+		LookingGlassAddonLogger.info(" [#] Missing dependencies. Please install them in the preference pane or using the 'blender -- --chessboardlg-install' command line call.")
 
 		# run initialization helper function as app handler
 		# NOTE: this is needed to run certain modal operators of the addon on startup
@@ -408,6 +416,9 @@ def register():
 		# register all basic operators of the addon
 		bpy.utils.register_class(LookingGlassAddonSettingsWM)
 		bpy.utils.register_class(LookingGlassAddonSettingsScene)
+		bpy.types.WindowManager.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsWM)
+		bpy.types.Scene.addon_settings = bpy.props.PointerProperty(type=LookingGlassAddonSettingsScene)
+		bpy.types.Camera.is_lightfield = bpy.props.BoolProperty(default=False, options=set(['HIDDEN']))
 		bpy.utils.register_class(LOOKINGGLASS_OT_refresh_display_list)
 		bpy.utils.register_class(LOOKINGGLASS_OT_lightfield_window)
 		bpy.utils.register_class(LOOKINGGLASS_OT_refresh_lightfield)
@@ -557,12 +568,14 @@ def unregister():
 		if hasattr(bpy.types, "LOOKINGGLASS_PT_preferences"): bpy.utils.unregister_class(LOOKINGGLASS_PT_preferences)
 
 		# remove initialization helper app handler
-		bpy.app.handlers.load_post.remove(LookingGlassAddonInitHandler)
+		if LookingGlassAddonInitHandler in bpy.app.handlers.load_post:
+			bpy.app.handlers.load_post.remove(LookingGlassAddonInitHandler)
 
 	else:
 
 		# remove initialization helper app handler
-		bpy.app.handlers.load_post.remove(LookingGlassAddonInitHandler)
+		if LookingGlassAddonInitHandler in bpy.app.handlers.load_post:
+			bpy.app.handlers.load_post.remove(LookingGlassAddonInitHandler)
 
 		# unregister all classes of the addon
 		bpy.utils.unregister_class(LookingGlassAddonSettingsWM)
@@ -610,6 +623,8 @@ def unregister():
 		bpy.utils.unregister_class(LOOKINGGLASS_PT_preferences)
 		# delete all variables
 		if hasattr(bpy.types.Scene, "addon_settings"): del bpy.types.Scene.addon_settings
+		if hasattr(bpy.types.WindowManager, "addon_settings"): del bpy.types.WindowManager.addon_settings
+		if hasattr(bpy.types.Camera, "is_lightfield"): del bpy.types.Camera.is_lightfield
 
 
 	# log info

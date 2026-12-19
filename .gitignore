@@ -4,3 +4,8 @@
 *.DS_Store
 /.vs
 /tmp
+/dist
+__pycache__/
+*.pyc
+*.pyo
+logs/*.log

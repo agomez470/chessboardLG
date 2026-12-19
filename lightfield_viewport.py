@@ -23,6 +23,7 @@
 
 # ------------------ INTERNAL MODULES --------------------
 from .globals import *
+from .camera_math import compute_view_camera_params, compute_camera_path_points
 
 # ------------------- EXTERNAL MODULES -------------------
 import sys, platform
@@ -46,7 +47,7 @@ import pylightio as pylio
 
 # ---------------- GLOBAL ADDON LOGGER -------------------
 import logging
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 
 
 
@@ -93,35 +94,36 @@ class ContextOverride:
 	# set up the camera for each view and the shader of the rendering object
 	def setupVirtualCameraForView(self, view, total_views, view_cone, aspect, viewMatrix, projectionMatrix):
 
+		if self.__context and hasattr(self.__context.scene, "addon_settings"):
+			self.__addon_settings_scene = self.__context.scene.addon_settings
+
 		# get focal plane distance depending on synchronization mode
 		if self.__addon_settings_scene.toggleFocalSync and self.__addon_settings_scene.lookingglassCamera:
 			focalPlane = self.__addon_settings_scene.lookingglassCamera.data.dof.focus_distance
 		else:
 			focalPlane = self.__addon_settings_scene.focalPlane
 
-		# The field of view set by the camera
-		# NOTE 1: - the Looking Glass Factory documentation suggests to use a FOV of 14°. We use the focal length of the Blender camera instead.
-		# NOTE 2: - we take the angle directly from the projection matrix
-		fov = 2.0 * atan(1 / projectionMatrix[1][1])
+		use_shift = self.__addon_settings_scene.use_frustum_shift
+		params = compute_view_camera_params(
+			view=view,
+			total_views=total_views,
+			view_cone=view_cone,
+			focal_distance=focalPlane,
+			depthiness=self.__addon_settings_scene.depthiness,
+			camera_arc=0.0 if use_shift else self.__addon_settings_scene.camera_arc,
+			use_rotation=(not use_shift),
+		)
 
-		# calculate cameraSize from its distance to the focal plane and the FOV
-		# NOTE: - we take an arbitrary distance of 5 m (we could also use the focal distance of the camera, but might be confusing)
-		cameraDistance = focalPlane
-		cameraSize = cameraDistance * tan(fov / 2)
+		# transform the world-to-camera view matrix by the inverse local view offset/rotation
+		viewMatrix = params['local_matrix_inv'] @ viewMatrix
 
-		# start at viewCone * 0.5 and go up to -viewCone * 0.5
-		offsetAngle = (0.5 - view / (total_views - 1)) * radians(view_cone)
+		# legacy parallel frustum shift mode (only active when camera_arc == 0%)
+		if not params['use_rotation']:
+			fov = 2.0 * atan(1 / projectionMatrix[1][1])
+			cameraSize = focalPlane * tan(fov / 2)
+			projectionMatrix[0][2] += params['linear_offset'] / (cameraSize * aspect)
 
-		# calculate the offset that the camera should move
-		offset = cameraDistance * tan(offsetAngle)
-
-		# translate the view matrix (position) by the calculated offset in x-direction
-		viewMatrix = Matrix.Translation((offset, 0, 0)) @ viewMatrix
-
-		# modify the projection matrix, relative to the camera size and aspect ratio
-		projectionMatrix[0][2] += offset / (cameraSize * aspect)
-
-		# return the projection matrix
+		# return the view and projection matrices
 		return viewMatrix, projectionMatrix
 
 
@@ -173,6 +175,10 @@ class ContextOverride:
 		# APPLY CUSTOM SETTINGS IF REQUIRED
 		####################################################################
 
+		# keep scene addon settings reference fresh
+		if self.__context and hasattr(self.__context.scene, "addon_settings"):
+			self.__addon_settings_scene = self.__context.scene.addon_settings
+
 		# if the custom settings shall be used OR the given space data is invalid
 		if (self.__addon_settings_scene.viewportMode == 'CUSTOM' and force_context_data == False) or space_data == None:
 
@@ -203,14 +209,14 @@ class ContextOverride:
 		# if the settings rely on a specific viewport / SpaceView3D
 		elif (self.__addon_settings_scene.viewportMode != 'CUSTOM' or force_context_data == True) and space_data != None:
 
-			# if CYCLES is activated in the current viewport
-			if space_data.shading.type == 'RENDERED' and self.__context.engine == 'CYCLES':
+			# unless "Use Current Viewport Mode" is enabled, switch Rendered view to Solid before refreshing to avoid crashes
+			if not self.__addon_settings_scene.use_current_viewport_mode and space_data.shading.type == 'RENDERED':
 
 				# change the shading type to SOLID
 				self.__override['space_data'].shading.type = 'SOLID'
 
 				# notify user
-				self.report({"WARNING"}, "Render engine (%s) not supported in lightfield previews. Switched to SOLID mode." % self.__context.engine)
+				LookingGlassAddonLogger.warning("Switched viewport from RENDERED to SOLID mode before lightfield refresh (enable 'Use Current Viewport Mode' to override).")
 
 		# always disable the hdri preview spheres
 		self.__override['space_data'].overlay.show_look_dev = False
@@ -358,8 +364,10 @@ class LOOKINGGLASS_OT_render_viewport(bpy.types.Operator):
 		context.window_manager.event_timer_remove(self.timerEvent)
 
 		# remove the app handler that checks for depsgraph updates
-		bpy.app.handlers.depsgraph_update_post.remove(self.trackDepsgraphUpdates)
-		bpy.app.handlers.frame_change_post.remove(self.trackDepsgraphUpdates)
+		if self.trackDepsgraphUpdates in bpy.app.handlers.depsgraph_update_post:
+			bpy.app.handlers.depsgraph_update_post.remove(self.trackDepsgraphUpdates)
+		if self.trackDepsgraphUpdates in bpy.app.handlers.frame_change_post:
+			bpy.app.handlers.frame_change_post.remove(self.trackDepsgraphUpdates)
 
 		# remove the handler for the viewport tracking
 		if self._handle_trackActiveWindow: bpy.types.SpaceView3D.draw_handler_remove(self._handle_trackActiveWindow, 'WINDOW')
@@ -899,7 +907,7 @@ class LOOKINGGLASS_OT_render_viewport(bpy.types.Operator):
 						else:
 
 							# if the lightfield window is not active anymore, stop
-							if not (context or context.window_manager.addon_settings.ShowLightfieldWindow):
+							if not context or not context.window_manager.addon_settings.ShowLightfieldWindow:
 								continue
 
 							# draw the viewport rendering to the offscreen for the current view
@@ -1073,7 +1081,7 @@ class FrustumRenderer:
 			)
 
 		# compile the shader that will be used for drawing
-		if sys.version_info.major >= 4 or (sys.version_info.major >= 0 and sys.version_info.minor >= 0):
+		if bpy.app.version >= (4, 0, 0):
 			self.frustum_shader = gpu.shader.from_builtin('UNIFORM_COLOR')
 		else:
 			self.frustum_shader = gpu.shader.from_builtin('3D_UNIFORM_COLOR')
@@ -1136,6 +1144,30 @@ class FrustumRenderer:
 							batch_lines = batch_for_shader(self.frustum_shader, 'LINES', {"pos": coords_local}, indices=self.frustum_indices_lines)
 							batch_faces = batch_for_shader(self.frustum_shader, 'TRIS', {"pos": coords_local}, indices=self.frustum_indices_faces)
 
+							# compute the multi-view camera path (line/arc) and sightlines to the center focal point
+							view_cone = 58.0
+							device = None
+							if context.scene.addon_settings.render_use_device and pylio.DeviceManager.get_active() is not None:
+								device = pylio.DeviceManager.get_active()
+							elif int(context.scene.addon_settings.render_device_type) != -1:
+								device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
+							if device is not None:
+								view_cone = device.viewCone
+
+							path_points = compute_camera_path_points(
+								view_cone=view_cone,
+								focal_distance=focalPlane,
+								depthiness=context.scene.addon_settings.depthiness,
+								camera_arc=0.0 if context.scene.addon_settings.use_frustum_shift else context.scene.addon_settings.camera_arc,
+								segments=24,
+							)
+							path_indices = [(i, i + 1) for i in range(len(path_points) - 1)]
+							batch_camera_path = batch_for_shader(self.frustum_shader, 'LINES', {"pos": path_points}, indices=path_indices)
+
+							focal_center = (0.0, 0.0, -focalPlane)
+							sightline_coords = [path_points[0], focal_center, path_points[-1], focal_center]
+							batch_sightlines = batch_for_shader(self.frustum_shader, 'LINES', {"pos": sightline_coords})
+
 						# if the focal plane shall be drawn
 						if context.scene.addon_settings.showFocalPlane == True:
 							batch_focalplane_outline = batch_for_shader(self.frustum_shader, 'LINES', {"pos": coords_local}, indices=self.frustum_indices_focalplane_outline)
@@ -1162,6 +1194,9 @@ class FrustumRenderer:
 							# draw outline
 							self.frustum_shader.uniform_float("color", (0.3, 0, 0, 1))
 							batch_lines.draw(self.frustum_shader)
+							# draw multi-view camera path (line/arc)
+							self.frustum_shader.uniform_float("color", (0.15, 0.75, 1.0, 1.0))
+							batch_camera_path.draw(self.frustum_shader)
 
 						# if the focal plane shall be drawn
 						if context.scene.addon_settings.showFocalPlane == True:
@@ -1174,6 +1209,9 @@ class FrustumRenderer:
 
 						# if the camera fustum shall be drawn
 						if context.scene.addon_settings.showFrustum == True:
+							# draw subtle sightlines from path ends to center focal point
+							self.frustum_shader.uniform_float("color", (0.15, 0.75, 1.0, 0.45))
+							batch_sightlines.draw(self.frustum_shader)
 							# fill faces
 							self.frustum_shader.uniform_float("color", (0.5, 0.5, 0.5, 0.05))
 							batch_faces.draw(self.frustum_shader)
@@ -1691,12 +1729,10 @@ class Block:
 				framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
 
 				# update shader uniforms
-				from struct import pack
 				self.shader.bind()
 				self.shader.uniform_float("modelMatrix", self.view_matrix)
 				self.shader.uniform_float("viewProjectionMatrix", self.projection_matrix)
-				#self.shader.uniform_float("aspect", self.aspect)
-				self.shader.uniform_vector_float(self.shader.uniform_from_name("dimensions"), pack("2f", self.width, self.height), 2)
+				self.shader.uniform_float("dimensions", (float(self.width), float(self.height)))
 				#self.shader.uniform_float("border_width", self.border_width)
 				#self.shader.uniform_float("border_color", self.border_color)
 				if context.space_data.type == 'VIEW_3D':
@@ -1733,7 +1769,7 @@ class BlockRenderer:
 	class LOOKINGGLASS_OT_update_block_renderer(bpy.types.Operator):
 		""" This operator updates the block renderer"""
 		bl_idname = "wm.update_block_renderer"
-		bl_label = "Alice/LG: Block Renderer Update"
+		bl_label = "chessboardLG: Block Renderer Update"
 
 		def invoke(self, context, event):
 
@@ -2003,6 +2039,12 @@ class BlockRenderer:
 			# if this is for the viewport
 			if self.__type == 'VIEW_3D':
 
+				# remove depsgraph / frame change handlers
+				if self.__depsgraph_changes in bpy.app.handlers.depsgraph_update_post:
+					bpy.app.handlers.depsgraph_update_post.remove(self.__depsgraph_changes)
+				if self.__depsgraph_changes in bpy.app.handlers.frame_change_post:
+					bpy.app.handlers.frame_change_post.remove(self.__depsgraph_changes)
+
 				# remove the draw handlers
 				if self.__block_draw_view_view3d_handler:
 					bpy.types.SpaceView3D.draw_handler_remove(self.__block_draw_view_view3d_handler, 'WINDOW')
@@ -2265,16 +2307,16 @@ class BlockRenderer:
 			# try to extract some metadata information from the quiltname
 			try:
 
-				columns = int(re.search('_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(1))
-				rows = int(re.search('_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(2))
-				aspect = float(re.search('_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(3))
+				columns = int(re.search(r'_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(1))
+				rows = int(re.search(r'_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(2))
+				aspect = float(re.search(r'_qs(\d+)x(\d+)a(\d+.?\d*)', quilt_name).group(3))
 
 			except AttributeError:
 
 				try:
 
-					columns = int(re.search('_qs(\d+)x(\d+).', quilt_name).group(1))
-					rows = int(re.search('_qs(\d+)x(\d+).', quilt_name).group(2))
+					columns = int(re.search(r'_qs(\d+)x(\d+).', quilt_name).group(1))
+					rows = int(re.search(r'_qs(\d+)x(\d+).', quilt_name).group(2))
 
 				except AttributeError:
 

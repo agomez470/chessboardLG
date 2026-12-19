@@ -23,6 +23,7 @@
 
 # ------------------ INTERNAL MODULES --------------------
 from .globals import *
+from .camera_math import compute_view_camera_params
 from .ui import LookingGlassAddonSettingsWM
 from .ui import LookingGlassAddonSettingsScene
 
@@ -45,7 +46,7 @@ import pylightio as pylio
 
 # ---------------- GLOBAL ADDON LOGGER -------------------
 import logging
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 
 # ------------------ QUILT RENDERING --------------------
 # a class whose instances will store the variables required to control the
@@ -337,30 +338,34 @@ class RenderJob:
 				# self.scene.collection.objects.link(self._camera_active)
 
 
-			# CAMERA SETTINGS: APPLY POSITION AND SHIFT
+			# CAMERA SETTINGS: APPLY POSITION, ARC, AND ROTATION / SHIFT
 			# +++++++++++++++++++++++++++++++++++++++++++++++
-			# adjust the camera settings to the correct view point
-			# The field of view set by the camera
-			# NOTE 1: - the Looking Glass Factory documentation suggests to use a FOV of 14°. We use the focal length of the Blender camera instead.
-			fov = self._camera_active.data.angle
-
-			# calculate cameraSize from its distance to the focal plane and the FOV
+			# calculate camera transform using shared multi-view camera math
 			cameraDistance = self.scene.addon_settings.focalPlane
-			cameraSize = cameraDistance * tan(fov / 2)
+			use_shift = self.scene.addon_settings.use_frustum_shift
+			params = compute_view_camera_params(
+				view=self.view,
+				total_views=self.total_views,
+				view_cone=self.view_cone,
+				focal_distance=cameraDistance,
+				depthiness=self.scene.addon_settings.depthiness,
+				camera_arc=0.0 if use_shift else self.scene.addon_settings.camera_arc,
+				use_rotation=(not use_shift),
+			)
 
-			# start at view_cone * 0.5 and go up to -view_cone * 0.5
-			offsetAngle = (0.5 - self.view / (self.total_views - 1)) * radians(self.view_cone)
+			# apply camera-local position and rotation while preserving original camera scale
+			self._camera_active.matrix_world = self._view_matrix @ params['local_matrix'] @ (self._view_matrix_inv @ self._camera_original.matrix_world.copy())
 
-			# calculate the offset that the camera should move
-			offset = cameraDistance * tan(offsetAngle)
-
-			# translate the camera by the calculated offset in x-direction
-			# NOTE: the matrix multiplications first transform the camera location into camera coordinates,
-			#		then we apply the offset and transform back to world coordinates
-			self._camera_active.matrix_world = self._view_matrix @ (Matrix.Translation((-offset, 0, 0)) @ (self._view_matrix_inv @ self._camera_original.matrix_world.copy()))
-
-			# modify the projection matrix, relative to the camera size
-			self._camera_active.data.shift_x = self._camera_original.data.shift_x + 0.5 * offset / cameraSize
+			if params['use_rotation']:
+				# optically centered on focal point via rotation; preserve user's base shift_x
+				self._camera_active.data.shift_x = self._camera_original.data.shift_x
+				if self.scene.addon_settings.toggleFocalSync:
+					self._camera_active.data.dof.focus_distance = params['distance']
+			else:
+				# legacy parallel frustum shift mode (only active when camera_arc == 0%)
+				fov = self._camera_active.data.angle
+				cameraSize = cameraDistance * tan(fov / 2)
+				self._camera_active.data.shift_x = self._camera_original.data.shift_x + 0.5 * params['linear_offset'] / cameraSize
 
 
 
@@ -432,30 +437,34 @@ class RenderJob:
 					# apply same location and perspective like the original camera
 					self._camera_active.matrix_world = self._view_matrix.copy()
 
-					# CAMERA SETTINGS: APPLY POSITION AND SHIFT
+					# CAMERA SETTINGS: APPLY POSITION, ARC, AND ROTATION / SHIFT
 					# +++++++++++++++++++++++++++++++++++++++++++++++
-					# adjust the camera settings to the correct view point
-					# The field of view set by the camera
-					# NOTE 1: - the Looking Glass Factory documentation suggests to use a FOV of 14°. We use the focal length of the Blender camera instead.
-					fov = self._camera_active.data.angle
-
-					# calculate cameraSize from its distance to the focal plane and the FOV
+					# calculate camera transform using shared multi-view camera math
 					cameraDistance = self.scene.addon_settings.focalPlane
-					cameraSize = cameraDistance * tan(fov / 2)
+					use_shift = self.scene.addon_settings.use_frustum_shift
+					params = compute_view_camera_params(
+						view=view,
+						total_views=self.total_views,
+						view_cone=self.view_cone,
+						focal_distance=cameraDistance,
+						depthiness=self.scene.addon_settings.depthiness,
+						camera_arc=0.0 if use_shift else self.scene.addon_settings.camera_arc,
+						use_rotation=(not use_shift),
+					)
 
-					# start at view_cone * 0.5 and go up to -view_cone * 0.5
-					offsetAngle = (0.5 - view / (self.total_views - 1)) * radians(self.view_cone)
+					# apply camera-local position and rotation while preserving original camera scale
+					self._camera_active.matrix_world = self._view_matrix @ params['local_matrix'] @ (self._view_matrix_inv @ self._camera_original.matrix_world.copy())
 
-					# calculate the offset that the camera should move
-					offset = cameraDistance * tan(offsetAngle)
-
-					# translate the camera by the calculated offset in x-direction
-					# NOTE: the matrix multiplications first transform the camera location into camera coordinates,
-					#		then we apply the offset and transform back to world coordinates
-					self._camera_active.matrix_world = self._view_matrix @ (Matrix.Translation((-offset, 0, 0)) @ (self._view_matrix_inv @ self._camera_original.matrix_world.copy()))
-
-					# modify the projection matrix, relative to the camera size
-					self._camera_active.data.shift_x = self._camera_original.data.shift_x + 0.5 * offset / cameraSize
+					if params['use_rotation']:
+						# optically centered on focal point via rotation; preserve user's base shift_x
+						self._camera_active.data.shift_x = self._camera_original.data.shift_x
+						if self.scene.addon_settings.toggleFocalSync:
+							self._camera_active.data.dof.focus_distance = params['distance']
+					else:
+						# legacy parallel frustum shift mode (only active when camera_arc == 0%)
+						fov = self._camera_active.data.angle
+						cameraSize = cameraDistance * tan(fov / 2)
+						self._camera_active.data.shift_x = self._camera_original.data.shift_x + 0.5 * params['linear_offset'] / cameraSize
 
 				# if a marker camera was found
 				if marker_camera_found:
@@ -1003,7 +1012,7 @@ class RenderSettings:
 			self.filepath = self.scene.render.filepath
 
 			# set the lockfile path
-			self.job.lockfile_path = bpy.path.abspath(LookingGlassAddon.tmp_path + os.path.basename(bpy.data.filepath) + ".lock")
+			self.job.lockfile_path = os.path.join(LookingGlassAddon.tmp_path, os.path.basename(bpy.data.filepath) + ".lock")
 
 
 
@@ -1118,7 +1127,7 @@ class RenderSettings:
 			return data
 
 		# if this are EEVEE or Cycles settings
-		elif isinstance(obj, type(self.scene.eevee)) or isinstance(obj, type(self.scene.cycles)) or isinstance(obj, type(self.scene.cycles_curves)):
+		elif any(hasattr(self.scene, attr) and isinstance(obj, type(getattr(self.scene, attr))) for attr in ('eevee', 'cycles', 'cycles_curves')):
 			data = {}
 			for key in dir(obj):
 				if not callable(getattr(obj, key)) and not key.startswith('_'):
@@ -1146,7 +1155,7 @@ class RenderSettings:
 			return data
 
 		elif hasattr(obj, "_asdict"):
-			return to_dict(obj._asdict())
+			return self.to_dict(obj._asdict())
 
 		# if this is an object name
 		elif hasattr(obj, "name"):
@@ -1266,7 +1275,7 @@ class RenderSettings:
 		else:
 
 			# log warning
-			LookingGlassAddon.error("Could not open lockfile.")
+			LookingGlassAddonLogger.error("Could not open lockfile.")
 
 			return False
 
@@ -1363,11 +1372,16 @@ class LOOKINGGLASS_OT_render_quilt(bpy.types.Operator):
 		if not self.discard_lockfile:
 
 			# remove render app handlers
-			bpy.app.handlers.render_init.remove(self.render_settings.job.init_render)
-			bpy.app.handlers.render_pre.remove(self.render_settings.job.pre_render)
-			bpy.app.handlers.render_post.remove(self.render_settings.job.post_render)
-			bpy.app.handlers.render_cancel.remove(self.render_settings.job.cancel_render)
-			bpy.app.handlers.render_complete.remove(self.render_settings.job.completed_render)
+			if self.render_settings.job.init_render in bpy.app.handlers.render_init:
+				bpy.app.handlers.render_init.remove(self.render_settings.job.init_render)
+			if self.render_settings.job.pre_render in bpy.app.handlers.render_pre:
+				bpy.app.handlers.render_pre.remove(self.render_settings.job.pre_render)
+			if self.render_settings.job.post_render in bpy.app.handlers.render_post:
+				bpy.app.handlers.render_post.remove(self.render_settings.job.post_render)
+			if self.render_settings.job.cancel_render in bpy.app.handlers.render_cancel:
+				bpy.app.handlers.render_cancel.remove(self.render_settings.job.cancel_render)
+			if self.render_settings.job.completed_render in bpy.app.handlers.render_complete:
+				bpy.app.handlers.render_complete.remove(self.render_settings.job.completed_render)
 
 			# remove event timer
 			if self._handle_event_timer: context.window_manager.event_timer_remove(self._handle_event_timer)
@@ -1775,7 +1789,7 @@ class LOOKINGGLASS_OT_render_quilt(bpy.types.Operator):
 						self.render_settings.addon_settings.render_stop = True
 
 						# force the operator to keep the view Files
-						self.file_force_keep = True
+						self.render_settings.job.file_force_keep = True
 
 						# notify user
 						self.cancel_sign = "ERROR"

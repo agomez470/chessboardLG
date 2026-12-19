@@ -29,7 +29,7 @@ from bpy.app.handlers import persistent
 
 # ---------------- GLOBAL ADDON LOGGER -------------------
 import logging
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 
 
 # ------------ GLOBAL VARIABLES ---------------
@@ -50,10 +50,10 @@ class LookingGlassAddon:
 
 	# path to the addon directory
 	path = bpy.path.abspath(os.path.dirname(os.path.realpath(__file__)))
-	tmp_path = bpy.path.abspath(path + "/tmp/")
-	libpath = bpy.path.abspath(path + "/lib/")
-	logpath = bpy.path.abspath(path + "/logs/")
-	presetpath = bpy.path.abspath(path + "/presets/")
+	tmp_path = os.path.join(path, "tmp")
+	libpath = os.path.join(path, "lib")
+	logpath = os.path.join(path, "logs")
+	presetpath = os.path.join(path, "presets")
 
 	# external python dependencies of the add-on
 	# NOTE: The tuple has the form (import name, install name, install version, install options)
@@ -130,19 +130,24 @@ class LookingGlassAddon:
 		# try to find the module in the "lib" directory
 		module_spec = (importlib.machinery.PathFinder().find_spec(module_name, [cls.libpath]))
 		if module_spec:
-			if install_version:
+			try:
+				installed_ver = version(install_name)
+			except Exception:
+				installed_ver = None
+
+			if install_version and installed_ver:
 
 				# check if the installed module version fits
-				version_comparison = [ a >= b for a,b in zip(list(map(int, version(install_name).split('.'))), list(map(int, install_version.split('.'))))]
+				version_comparison = [ a >= b for a,b in zip(list(map(int, installed_ver.split('.'))), list(map(int, install_version.split('.'))))]
 				if all(version_comparison):
-					if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s." % (module_name, version(install_name)))
+					if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s." % (module_name, installed_ver))
 					return True
 
 				else:
-					if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s, but require version %s." % (module_name, version(install_name), install_version))
+					if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s, but require version %s." % (module_name, installed_ver, install_version))
 					return False
 			else:
-				if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s." % (module_name, version(install_name)))
+				if debug: LookingGlassAddonLogger.info(" [#] Found module '%s' v.%s." % (module_name, installed_ver or "unknown"))
 				return True
 
 		if debug: LookingGlassAddonLogger.info(" [#] Could not find module '%s'." % module_name)
@@ -176,8 +181,8 @@ class LookingGlassAddon:
 				module_name, install_name, install_version, install_options = module
 
 				# unload the module
-				del sys.modules[module_name]
-				#del module_name
+				if module_name in sys.modules:
+					del sys.modules[module_name]
 
 
 
@@ -196,7 +201,7 @@ class LookingGlassAddon:
 		# and add them to the pylio quilt presets
 		for file_name in sorted(os.listdir(cls.presetpath)):
 			if file_name.endswith('.preset'):
-				with open(cls.presetpath + file_name) as preset_file:
+				with open(os.path.join(cls.presetpath, file_name)) as preset_file:
 					pylio.LookingGlassQuilt.formats.add(json.load(preset_file))
 
 		# Low-resolution preview for faster live-view rendering
@@ -228,12 +233,17 @@ class LookingGlassAddon:
 	@staticmethod
 	def update_logger_levels(self, context):
 
+		addon_entry = bpy.context.preferences.addons.get(__package__)
+		if addon_entry is None:
+			return
+		prefs = addon_entry.preferences
+
 		# update global variables for console output
-		LookingGlassAddon.debugging_print_pylio_logger_all = bpy.context.preferences.addons[__package__].preferences.console_output
-		LookingGlassAddon.debugging_print_internal_logger_all = bpy.context.preferences.addons[__package__].preferences.console_output
+		LookingGlassAddon.debugging_print_pylio_logger_all = prefs.console_output
+		LookingGlassAddon.debugging_print_internal_logger_all = prefs.console_output
 
 		# set logger levels according to the add-on preferences
-		loggers_list = [logging.getLogger('pyLightIO'), logging.getLogger('Alice/LG')]
+		loggers_list = [logging.getLogger('pyLightIO'), logging.getLogger('chessboardLG')]
 		for logger in loggers_list:
 			for handler in logger.handlers:
 
@@ -241,15 +251,15 @@ class LookingGlassAddon:
 				if type(handler) == logging.handlers.TimedRotatingFileHandler:
 
 					# if the level is DEBUG
-					if bpy.context.preferences.addons[__package__].preferences.logger_level == '0':
+					if prefs.logger_level == '0':
 						handler.setLevel(logging.DEBUG)
 
 					# if the level is INFO
-					elif bpy.context.preferences.addons[__package__].preferences.logger_level == '1':
+					elif prefs.logger_level == '1':
 						handler.setLevel(logging.INFO)
 
 					# if the level is ERROR
-					elif bpy.context.preferences.addons[__package__].preferences.logger_level == '2':
+					elif prefs.logger_level == '2':
 						handler.setLevel(logging.ERROR)
 
 
@@ -257,18 +267,18 @@ class LookingGlassAddon:
 				elif type(handler) == logging.StreamHandler:
 
 					# update logger levels
-					if bpy.context.preferences.addons[__package__].preferences.console_output:
+					if prefs.console_output:
 
 						# if the level is DEBUG
-						if bpy.context.preferences.addons[__package__].preferences.logger_level == '0':
+						if prefs.logger_level == '0':
 							handler.setLevel(logging.DEBUG)
 
 						# if the level is INFO
-						elif bpy.context.preferences.addons[__package__].preferences.logger_level == '1':
+						elif prefs.logger_level == '1':
 							handler.setLevel(logging.INFO)
 
 						# if the level is ERROR
-						elif bpy.context.preferences.addons[__package__].preferences.logger_level == '2':
+						elif prefs.logger_level == '2':
 							handler.setLevel(logging.ERROR)
 
 					else:

@@ -46,7 +46,7 @@ import pylightio as pylio
 
 # ---------------- GLOBAL ADDON LOGGER -------------------
 import logging
-LookingGlassAddonLogger = logging.getLogger('Alice/LG')
+LookingGlassAddonLogger = logging.getLogger('chessboardLG')
 
 
 
@@ -258,7 +258,8 @@ class LookingGlassAddonUI:
 			else:
 
 				# make the emulated device the active device, if one was found
-				device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
+				if int(context.scene.addon_settings.render_device_type) != -1:
+					device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
 
 			# UPDATE DROPDOWNS
 			# if the loaded file does not have a lockfile
@@ -306,11 +307,15 @@ class LookingGlassAddonUI:
 			else:
 
 				# make the emulated device the active device, if one was found
-				device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
+				if int(context.scene.addon_settings.render_device_type) != -1:
+					device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
 
 
 			# APPLY RENDER SETTINGS
 			# +++++++++++++++++++++++++++++++++++++++++++++++++++++
+			if device is None:
+				return None
+
 			# apply render settings for the scene to get the correct rendering frustum
 			context.scene.render.resolution_x = pylio.LookingGlassQuilt.formats.get()[int(context.scene.addon_settings.render_quilt_preset)]["view_width"]
 			context.scene.render.resolution_y = pylio.LookingGlassQuilt.formats.get()[int(context.scene.addon_settings.render_quilt_preset)]["view_height"]
@@ -368,7 +373,8 @@ class LookingGlassAddonUI:
 			else:
 
 				# make the emulated device the active device, if one was found
-				device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
+				if int(context.scene.addon_settings.render_device_type) != -1:
+					device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.render_device_type))
 
 
             # BLOCK RENDERER
@@ -410,7 +416,8 @@ class LookingGlassAddonUI:
 		block = None
 
 		# make the emulated device the active device, if one was found
-		device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.imageeditor_block_device_type))
+		if int(context.scene.addon_settings.imageeditor_block_device_type) != -1:
+			device = pylio.DeviceManager.get_device(key='index', value=int(context.scene.addon_settings.imageeditor_block_device_type))
 
         # BLOCK RENDERER
 		if device and LookingGlassAddon.ImageBlockRenderer:
@@ -446,7 +453,7 @@ class LookingGlassAddonUI:
 	def synchronize_active_camera(scene, depsgraph):
 
 		# if the active camera changed AND the active camera is not the "_quilt_render_cam"
-		if scene.addon_settings.lookingglassCamera != scene.camera and scene.camera.name != "_quilt_render_cam":
+		if scene.camera is not None and scene.addon_settings.lookingglassCamera != scene.camera and scene.camera.name != "_quilt_render_cam":
 			scene.addon_settings.lookingglassCamera = scene.camera
 
     # update function for property updates concerning camera selection
@@ -500,16 +507,23 @@ class LookingGlassAddonUI:
 		return None
 
 
-	# TODO: This function was previously used to keep the focal plane in the clipping range.
-	#		It's left here in case it may be of further use later.
-	# update function for property updates concerning camera clipping in the livew view
+	# update function for property updates concerning camera settings (clipping, focal plane, depthiness, arc)
 	def update_camera_setting(self, context):
 
 		# if a camera was selected
-		if context.scene.addon_settings.lookingglassCamera != None:
+		if context and context.scene.addon_settings.lookingglassCamera != None:
 
-			# apply the settings to the selected camera object
-			camera = context.scene.addon_settings.lookingglassCamera
+			# mark viewport hologram preview block as changed so it redraws with new rig settings
+			if LookingGlassAddon.ViewportBlockRenderer and LookingGlassAddon.ViewportBlockRenderer.is_running():
+				block = LookingGlassAddon.ViewportBlockRenderer.get_viewport_block()
+				if block:
+					block.changed = True
+
+			# tag 3D viewports for redraw so the frustum and camera path update live
+			if context.screen:
+				for area in context.screen.areas:
+					if area.type == 'VIEW_3D':
+						area.tag_redraw()
 
 		return None
 
@@ -569,7 +583,7 @@ class LookingGlassAddonUI:
 			# apply the settings to the selected camera object
 			camera = context.scene.addon_settings.lookingglassCamera
 			if context.scene.addon_settings.toggleFocalSync:
-				camera.data.dof.focus_distance = self['focalPlane']
+				camera.data.dof.focus_distance = self.get('focalPlane', 5.0)
 
 		return None
 
@@ -598,8 +612,9 @@ class LookingGlassAddonUI:
 			if bpy.context.scene.addon_settings.lockClippingPlanes:
 
 				# make sure the new value is within the clipping range
-				camera.data.clip_start += (value - self['focalPlane'])
-				camera.data.clip_end += (value - self['focalPlane'])
+				prev_focal = self.get('focalPlane', 5.0)
+				camera.data.clip_start += (value - prev_focal)
+				camera.data.clip_end += (value - prev_focal)
 
 			else:
 
@@ -727,14 +742,16 @@ class LookingGlassAddonUI:
 
 
 			# set the temporary file path
-			tempFilepath = bpy.app.tempdir + 'temp' + str(int(time.time())) + '.png'
+			tempFilepath = os.path.join(bpy.app.tempdir, 'temp' + str(int(time.time())) + '.png')
 
 			# set the output settings
-			tempUseRenderCache = context.scene.render.use_render_cache
+			has_render_cache = hasattr(context.scene.render, 'use_render_cache')
+			tempUseRenderCache = context.scene.render.use_render_cache if has_render_cache else False
 			tempFileFormat = context.scene.render.image_settings.file_format
 			tempColorDepth = context.scene.render.image_settings.color_depth
 			tempColorMode = context.scene.render.image_settings.color_mode
-			context.scene.render.use_render_cache = False
+			if has_render_cache:
+				context.scene.render.use_render_cache = False
 			context.scene.render.image_settings.file_format = 'PNG'
 			context.scene.render.image_settings.color_depth = '8'
 			context.scene.render.image_settings.color_mode = 'RGBA'
@@ -743,7 +760,8 @@ class LookingGlassAddonUI:
 			context.window_manager.addon_settings.quiltImage.save_render(filepath=tempFilepath, scene=context.scene)
 
 			# restore output render settings
-			context.scene.render.use_render_cache = tempUseRenderCache
+			if has_render_cache:
+				context.scene.render.use_render_cache = tempUseRenderCache
 			context.scene.render.image_settings.file_format = tempFileFormat
 			context.scene.render.image_settings.color_depth = tempColorDepth
 			context.scene.render.image_settings.color_mode = tempColorMode
@@ -759,6 +777,7 @@ class LookingGlassAddonUI:
 				context.scene.view_settings.use_curve_mapping = tempUseCurveMapping
 
 			# if the file was created
+			tempImage = None
 			if os.path.isfile(tempFilepath) == True:
 
 				# append the loaded image to the list
@@ -767,19 +786,13 @@ class LookingGlassAddonUI:
 				# copy pixel data to the array and a BGL Buffer
 				tempImage.pixels.foreach_get(LookingGlassAddon.quiltPixels)
 
-			# TODO: The following lines would be enough, if the color
-			#		management settings would be applied in memory. Not deleted
-			#		for later
-			#
-			# # copy pixel data to the array and a BGL Buffer
-			# context.window_manager.addon_settings.quiltImage.pixels.foreach_get(LookingGlassAddon.quiltPixels)
-			# LookingGlassAddon.quiltTextureBuffer = bgl.Buffer(bgl.GL_FLOAT, len(context.window_manager.addon_settings.quiltImage.pixels), LookingGlassAddon.quiltPixels)
-
 			# delete the temporary Blender image
-			bpy.data.images.remove(tempImage)
+			if tempImage is not None:
+				bpy.data.images.remove(tempImage)
 
 			# delete the temporary file
-			os.remove(tempFilepath)
+			if os.path.isfile(tempFilepath):
+				os.remove(tempFilepath)
 
 			# CREATE A NEW PYLIGHTIO LIGHTFIELD IMAGE FROM THE BLENDER QUILT
 			# ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -987,6 +1000,39 @@ class LookingGlassAddonSettingsScene(bpy.types.PropertyGroup):
 										default = False,
 										)
 
+	depthiness: bpy.props.FloatProperty(
+										name = "Depthiness",
+										subtype = 'PERCENTAGE',
+										default = 100.0,
+										min = 0.0,
+										soft_min = 0.0,
+										soft_max = 200.0,
+										max = 500.0,
+										precision = 1,
+										step = 100,
+										description = "Percentage of the Looking Glass viewing cone angle (100% = native 1:1 depth). Adjust to artistically influence depth and perceived scale",
+										update = LookingGlassAddonUI.update_camera_setting,
+										)
+
+	camera_arc: bpy.props.FloatProperty(
+										name = "Camera Arc",
+										subtype = 'PERCENTAGE',
+										default = 0.0,
+										min = 0.0,
+										max = 100.0,
+										precision = 1,
+										step = 100,
+										description = "Curvature of the multi-view camera path around the center focal point (0% = straight line, 100% = circular arc). Forces Look-At rotation when above 0%",
+										update = LookingGlassAddonUI.update_camera_setting,
+										)
+
+	use_frustum_shift: bpy.props.BoolProperty(
+										name = "Frustum Shift (Legacy)",
+										default = False,
+										description = "Keep cameras parallel and recenter with horizontal lens shift instead of Look-At rotation (reduces edge keystoning for flat graphics; overrides Camera Arc to a straight line while enabled)",
+										update = LookingGlassAddonUI.update_camera_setting,
+										)
+
 
 	# PANEL: RENDER SETTINGS
 	# Use the device to set device settings
@@ -1056,6 +1102,12 @@ class LookingGlassAddonSettingsScene(bpy.types.PropertyGroup):
 												],
 										default='BLENDER',
 										name="Viewport Mode",
+										)
+
+	use_current_viewport_mode: bpy.props.BoolProperty(
+										name="Use Current Viewport Mode",
+										description="Allow lightfield viewport refreshes using the current viewport shading mode (including Rendered view). When unchecked, Rendered view is automatically switched back to Solid mode before refreshing to prevent crashes",
+										default=False,
 										)
 
 	blender_workspace: bpy.props.EnumProperty(
@@ -1491,6 +1543,15 @@ class LOOKINGGLASS_PT_panel_camera(bpy.types.Panel):
 			row_focal_plane.prop(context.scene.addon_settings, "focalPlane")
 			row_focal_plane.prop(context.scene.addon_settings, "toggleFocalSync", text="", icon='LINKED')
 
+			column.separator()
+			row_depthiness = column.row(align = True)
+			row_depthiness.prop(context.scene.addon_settings, "depthiness", slider=True)
+			row_arc = column.row(align = True)
+			row_arc.enabled = (not context.scene.addon_settings.use_frustum_shift)
+			row_arc.prop(context.scene.addon_settings, "camera_arc", slider=True)
+			row_shift = column.row(align = True)
+			row_shift.prop(context.scene.addon_settings, "use_frustum_shift")
+
 			# row_preset = column.row(align = True)
 			# row_preset.prop(context.scene.addon_settings, "clip_start")
 			# row_output = column.row(align = True)
@@ -1666,6 +1727,16 @@ class LOOKINGGLASS_OT_refresh_lightfield(bpy.types.Operator):
 
 	def execute(self, context):
 
+		# unless the user opted into using the current viewport mode, switch out of
+		# Rendered shading into Solid mode before refreshing to prevent viewport crashes
+		if not context.scene.addon_settings.use_current_viewport_mode:
+			if context.space_data and getattr(context.space_data, 'type', None) == 'VIEW_3D':
+				if context.space_data.shading.type == 'RENDERED':
+					context.space_data.shading.type = 'SOLID'
+			if LookingGlassAddon.BlenderViewport and hasattr(LookingGlassAddon.BlenderViewport, 'shading'):
+				if LookingGlassAddon.BlenderViewport.shading.type == 'RENDERED':
+					LookingGlassAddon.BlenderViewport.shading.type = 'SOLID'
+
 		# refresh the Looking Glass
 		context.window_manager.addon_settings.viewport_manual_refresh = True
 
@@ -1731,6 +1802,11 @@ class LOOKINGGLASS_PT_panel_lightfield(bpy.types.Panel):
 			row_output.prop(context.window_manager.addon_settings, "lightfield_preview_mode", text="")
 			row_output.separator()
 			row_output.prop(context.window_manager.addon_settings, "viewport_use_preview_mode", text="", icon='IMAGE_ZDEPTH')
+
+			# Viewport shading mode safety toggle
+			column.separator()
+			row_vp_mode = column.row(align = True)
+			row_vp_mode.prop(context.scene.addon_settings, "use_current_viewport_mode")
 
 
 		# if the lightfield window is in quilt viewer mode
@@ -1996,7 +2072,7 @@ class LOOKINGGLASS_PT_panel_blocks_imageeditor_options(bpy.types.Panel):
 		layout.active = context.scene.addon_settings.imageeditor_block_show
 
 		# was the quilt and device type automatically detected
-		if LookingGlassAddon.ImageBlockRenderer.is_imageeditor_detected():
+		if LookingGlassAddon.ImageBlockRenderer and LookingGlassAddon.ImageBlockRenderer.is_imageeditor_detected():
 
 			# Info for user
 			row_info = layout.row(align = True)
@@ -2013,7 +2089,7 @@ class LOOKINGGLASS_PT_panel_blocks_imageeditor_options(bpy.types.Panel):
 
 		# Quilt settings
 		row_preset = layout.row(align = True)
-		row_preset.enabled = (not LookingGlassAddon.ImageBlockRenderer.is_imageeditor_detected())
+		row_preset.enabled = not (LookingGlassAddon.ImageBlockRenderer and LookingGlassAddon.ImageBlockRenderer.is_imageeditor_detected())
 		column_1 = row_preset.row(align = True)
 		column_1.label(text="Quilt Preset:")
 		column_1.scale_x = 0.3

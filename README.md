@@ -1,39 +1,43 @@
-# Alice/LG 2.3 - The Blender Add-on for Looking Glass Displays
+# chessboardLG 2.4 - Blender 5.0+ Add-on for Looking Glass Displays
 
-### Let [Alice/LG](https://github.com/regcs/AliceLG/releases) take your Blender artworks through the Looking Glass! This short guide is to get you started.
+> **Fork Notice:** `chessboardLG` is an actively maintained fork of [Alice/LG](https://github.com/regcs/AliceLG) (originally created by Christian Stolze in collaboration with Looking Glass Factory), updated for **Blender 5.0+** with artistic multi-view camera controls (**Depthiness**, **Camera Arc**, **Look-At Rotation**, and **Legacy Frustum Shift**).
 
-## About the Add-on
-This add-on was created for the use of Blender with the Looking Glass holographic displays. I initially developed this add-on privately in my free time because I'm a fan of [Blender](https://www.blender.org/) as well as the amazing new holographic display technology created by the [Looking Glass Factory](https://lookingglassfactory.com/). The version 2.x of Alice/LG was developed in collaboration with the Looking Glass Factory.
+## About This Fork
+This add-on brings your Blender scenes to [Looking Glass](https://lookingglassfactory.com/) holographic light field displays. Building on the original Alice/LG foundation, `chessboardLG` modernizes compatibility for Blender 4.x / 5.0+ (Python 3.13) and introduces optically accurate multi-view camera controls.
 
 ## Main Features
-- integration into the common Blender workflow
-- an optional view frustum representing the Looking Glass volume in the scene
+- **Blender 5.3.1 compatible** (tested on Blender 5.3.1 / Python 3.13)
+- **Safe Render View refresh** — automatically switches out of Rendered viewport shading back to Solid mode before lightfield viewport refreshes to prevent crashes, with an optional **Use Current Viewport Mode** toggle to override
+- **Depthiness (%) control** to scale the multi-view perspective sweep relative to the display's viewing cone for artistic depth and perceived scale
+- **Camera Arc (%) control** to curve the multi-view camera path from a straight line (`0%`) to a circular arc (`100%`) centered on the focal point
+- **Look-At Rotation & Legacy Frustum Shift toggle** — optically rotates each view camera to aim at the center focal point by default, with a one-click **Frustum Shift (Legacy)** toggle for parallel off-axis projection (ideal for flat graphics)
+- **Live 3D frustum & camera path preview** showing the focal plane, clipping volume, and multi-view camera rail/arc in the viewport
 - lightfield viewport in the Looking Glass with automatic and manual refresh modes
-- render any camera view as single quilt image or quilt animation
+- render any camera view as single quilt image or quilt animation (Single Camera or Multiview Camera mode)
 - decide if you want to keep the separate view files or just the final quilt
 - support for multiple scenes and view layers
 - camera & quilt settings are saved with your Blender file
-- support for all available Looking Glass displays (including the new Looking Glass Go)
+- support for all available Looking Glass displays (including the Looking Glass Go)
 - _Experimental feature:_ Detect incomplete render jobs (see below for details)
 
 ## System Requirements
 - Windows, Linux, or macOS
-- [Blender 2.93.6 or later](https://www.blender.org/download/)
+- [Blender 5.3.1 or later](https://www.blender.org/download/)
 - [Looking Glass Bridge or HoloPlay Service (for legacy devices)](https://lookingglassfactory.com/software)
 
 ## Installation
 
 1. [Download](https://lookingglassfactory.com/software) and install the Looking Glass Bridge (or HoloPlay Service) app on your PC or Mac.
 
-2. Download the [zip file of the latest release](https://github.com/regcs/AliceLG/releases/) of this add-on.
+2. Download the [zip file of the latest release](https://github.com/agomez470/chessboardLG/releases/) of `chessboardLG` (or use `dist/chessboardLG-v2.4.0.zip`).
 
-3. Install _Alice/LG_ in Blender:
+3. Install _chessboardLG_ in Blender 5.0+:
    - Open Blender
-   - In the main menu, navigate to _Edit → Preferences → Add-ons → Install → Install Add-on_
-   - Select the downloaded zip file and click "Install"
-   - Enable the add-on by activating the check box on the left
-   - Expand the preferences of the add-on by clicking on the small arrow next to the checkbox
-   - Click the "Install" button to install required Python modules to the add-on directory
+   - Navigate to _Edit → Preferences → Add-ons_
+   - Click the **▾** dropdown in the top-right corner → _Install from Disk..._
+   - Select the downloaded `chessboardLG` zip file and click "Install from Disk"
+   - Enable the add-on by checking **chessboardLG**
+   - Expand the preferences of the add-on and click **Install Dependencies** to install required Python modules (`pynng`, `opencv-python`) to the add-on directory
    - Restart Blender
 
 ## How to Use
@@ -103,22 +107,22 @@ _NOTE: This feature is considered to be 'experimental'. It might not detect cras
 
 ## Renderfarm Implementation (Experimental)
 
-The rendering of still holograms and holographic animations can be a time-consuming task. Therefore, this add-on provides a command line mechanism that was created for render farms which want to support the quilt rendering by Alice/LG on their systems. Since it has not been tested on a render farm environment yet, this feature is considered experimental. If you are working at a render farm and need help to implement this mechanism on your system, please [open an issue on the add-on's GitHub repository](https://github.com/regcs/AliceLG/issues).
+The rendering of still holograms and holographic animations can be a time-consuming task. Therefore, this add-on provides a command line mechanism that was created for render farms which want to support the quilt rendering by chessboardLG on their systems. Since it has not been tested on a render farm environment yet, this feature is considered experimental. If you are working at a render farm and need help to implement this mechanism on your system, please [open an issue on the add-on's GitHub repository](https://github.com/agomez470/chessboardLG/issues).
 
 ### Basic Command Line Calls
 
-As a first prerequisite, Alice/LG needs to be installed and activated on the render farm's Blender installation. If you setting up your own local render farm and need to install the dependencies of the add-on, use the following command:
+As a first prerequisite, chessboardLG needs to be installed and activated on the render farm's Blender installation. If you are setting up your own local render farm and need to install the dependencies of the add-on, use the following command:
 
-- `--alicelg-install`: Install the python dependencies of the add-on.
+- `--chessboardlg-install` (legacy alias: `--alicelg-install`): Install the python dependencies of the add-on.
 
-To initiate a quilt rendering from the command line, there are two main calls which are understood by Alice/LG:
+To initiate a quilt rendering from the command line, there are two main calls which are understood by chessboardLG:
 
-- `--alicelg-render`: Start the rendering of a single quilt.
-- `--alicelg-render-anim`: Start the rendering of a quilt animation.
+- `--chessboardlg-render` (legacy alias: `--alicelg-render`): Start the rendering of a single quilt.
+- `--chessboardlg-render-anim` (legacy alias: `--alicelg-render-anim`): Start the rendering of a quilt animation.
 
 Both arguments require that Blender is started in background mode (i.e., using the '-b' command line argument) and with a .blend-file specified, which contains all the necessary render settings. Furthermore, both arguments must be preceded by a `--`. An example, which opens the file 'my_lg_hologram.blend' and starts rendering a single quilt looks like that:
 
-`blender -b my_lg_hologram.blend -- --alicelg-render`
+`blender -b my_lg_hologram.blend -- --chessboardlg-render`
 
 ### Additional Parameters
 
@@ -132,15 +136,15 @@ The add-on also understands some additional parameters to fine-tune the renderin
 
 **It is important that these arguments are specified after the mandatory `--`** to notify Blender that the arguments are meant for the add-on. An example call which would start Blender in background mode, load the 'my_lg_hologram.blend' file, and render a quilt animation from frame 10 to 24 with the base file name `quilt_anim` would look like this:
 
-`blender -b my_lg_hologram.blend -- --alicelg-render-anim -o /tmp/quilt_anim.png -s 10 -e 24`
+`blender -b my_lg_hologram.blend -- --chessboardlg-render-anim -o /tmp/quilt_anim.png -s 10 -e 24`
 
 Another example, which would only render the frame 16 as a single quilt, would like this:
 
-`blender -b my_lg_hologram.blend -- --alicelg-render -o /tmp/quilt.png -f 16`
+`blender -b my_lg_hologram.blend -- --chessboardlg-render -o /tmp/quilt.png -f 16`
 
-## License & Dependencies
+## License & Attribution
 
-The Blender add-on part of this project is licensed under the [GNU GPL v3 License](LICENSE).
+This project is a fork of [Alice/LG](https://github.com/regcs/AliceLG) originally created by Christian Stolze. The Blender add-on part of this project is licensed under the [GNU GPL v3 License](LICENSE).
 
 This Blender add-on partially relies on the following GPL-compatible open-source libraries / modules and their dependencies:
 
